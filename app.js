@@ -659,6 +659,36 @@ addEventListener('keydown', e => {
   else if (k === 'Escape') { closePanels(); $('#reader').classList.remove('immersive'); }
 });
 
+/* ---------- Actualizaciones automáticas ---------- */
+// Al publicar una versión nueva en el servidor, la app la detecta sola (al abrir, al volver a ella y cada 30 min),
+// la descarga en segundo plano y se recarga guardando antes la posición de lectura. No hay que reinstalar nada.
+async function setupUpdates() {
+  if (!('serviceWorker' in navigator)) return;
+  const hadController = !!navigator.serviceWorker.controller;
+  let reloading = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadController || reloading) return;
+    reloading = true; saveNow();
+    localStorage.setItem('folia.updated', '1');
+    if (cur) localStorage.setItem('folia.reopen', cur.id);
+    location.reload();
+  });
+  try {
+    const reg = await navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' });
+    const check = () => reg.update().catch(() => { });
+    setInterval(check, 30 * 60000);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) check(); });
+    addEventListener('online', check);
+  } catch { }
+  if (localStorage.getItem('folia.updated')) {
+    localStorage.removeItem('folia.updated');
+    const v = await fetch('version.json', { cache: 'no-store' }).then(r => r.json()).catch(() => null);
+    toast('Folia se actualizó' + (v ? ' a la versión ' + v.version : ''));
+    const id = localStorage.getItem('folia.reopen'); localStorage.removeItem('folia.reopen');
+    if (id) openDoc(id);
+  }
+}
+
 /* ---------- Inicio ---------- */
 (async () => {
   $('#invert').checked = S.invert; $('#keepAwake').checked = S.awake; $('#bright').value = S.bright; $('#dim').style.opacity = 1 - S.bright;
@@ -668,6 +698,6 @@ addEventListener('keydown', e => {
   await renderLibrary();
   // Compartir/abrir archivos desde el sistema (PWA instalada)
   if ('launchQueue' in window) launchQueue.setConsumer(async p => { if (p.files?.length) addFiles(await Promise.all(p.files.map(f => f.getFile()))); });
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => { });
+  setupUpdates();
   history.replaceState({}, '', location.pathname);
 })();
