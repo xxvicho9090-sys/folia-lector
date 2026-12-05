@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#1d1b19">
+<title>Folia — Lector</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="stylesheet" href="styles.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.6.0/mammoth.browser.min.js"></script>
+</head>
+<body data-theme="day">
+
+<!-- BIBLIOTECA -->
+<section id="library" class="view active">
+  <header class="lib-head">
+    <div class="brand"><img src="icon.svg" alt=""><span>Folia</span></div>
+    <div class="lib-actions">
+      <input id="libSearch" type="search" placeholder="Buscar en biblioteca…">
+      <select id="libSort">
+        <option value="recent">Recientes</option>
+        <option value="title">Título</option>
+        <option value="progress">Progreso</option>
+      </select>
+      <button class="icon-btn" id="themeLib" title="Tema">◐</button>
+      <label class="btn primary">＋ Añadir<input id="fileInput" type="file" accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document" multiple hidden></label>
+    </div>
+  </header>
+
+  <div id="continue" class="continue hidden"></div>
+
+  <div class="stats" id="stats"></div>
+
+  <nav class="tabs" id="libTabs">
+    <button data-f="all" class="on">Todos</button>
+    <button data-f="reading">Leyendo</button>
+    <button data-f="unread">Sin empezar</button>
+    <button data-f="done">Terminados</button>
+    <button data-f="fav">★ Favoritos</button>
+  </nav>
+
+  <div id="grid" class="grid"></div>
+  <div id="empty" class="empty hidden">
+    <div class="empty-art">📖</div>
+    <h2>Tu biblioteca está vacía</h2>
+    <p>Arrastra aquí un PDF o un Word (.docx), o pulsa <b>＋ Añadir</b>.<br>Todo se guarda en tu dispositivo y funciona sin internet.</p>
+  </div>
+  <div id="drop" class="drop hidden">Suelta para añadir a tu biblioteca</div>
+</section>
+
+<!-- LECTOR -->
+<section id="reader" class="view">
+  <header class="bar top" id="topBar">
+    <button class="icon-btn" id="back" title="Biblioteca">←</button>
+    <div class="title" id="docTitle"></div>
+    <button class="icon-btn" id="btnSearch" title="Buscar (Ctrl+F)">⌕</button>
+    <button class="icon-btn" id="btnToc" title="Índice, marcadores y notas">☰</button>
+    <button class="icon-btn" id="btnBookmark" title="Marcar página (B)">🔖</button>
+    <button class="icon-btn" id="btnAa" title="Apariencia">Aa</button>
+    <button class="icon-btn" id="btnFull" title="Pantalla completa (F)">⛶</button>
+  </header>
+
+  <div id="stage" class="stage">
+    <div id="pdfPages" class="pdf-pages"></div>
+    <article id="docx" class="docx hidden"></article>
+  </div>
+
+  <footer class="bar bottom" id="bottomBar">
+    <button class="icon-btn" id="prev" title="Anterior">‹</button>
+    <input type="range" id="scrub" min="1" max="1" value="1">
+    <button class="icon-btn" id="next" title="Siguiente">›</button>
+    <span class="pos" id="pos"></span>
+  </footer>
+
+  <!-- Menú de selección -->
+  <div id="selMenu" class="sel-menu hidden">
+    <button data-c="y" style="--c:#ffd84d"></button>
+    <button data-c="g" style="--c:#7ee08a"></button>
+    <button data-c="b" style="--c:#6ec3ff"></button>
+    <button data-c="p" style="--c:#ff8fc8"></button>
+    <button data-act="note">✎ Nota</button>
+    <button data-act="copy">⧉</button>
+  </div>
+
+  <!-- Panel lateral -->
+  <aside id="side" class="side">
+    <nav class="tabs small">
+      <button data-p="toc" class="on">Índice</button>
+      <button data-p="marks">Marcadores</button>
+      <button data-p="notes">Subrayados</button>
+    </nav>
+    <div id="sideBody" class="side-body"></div>
+    <div class="side-foot"><button class="btn" id="exportNotes">Exportar notas (.md)</button></div>
+  </aside>
+
+  <!-- Buscar -->
+  <aside id="searchPanel" class="side right">
+    <div class="search-row">
+      <input id="q" type="search" placeholder="Buscar en el documento…">
+      <button class="icon-btn" id="closeSearch">✕</button>
+    </div>
+    <div id="qInfo" class="muted small-p"></div>
+    <div id="results" class="side-body"></div>
+  </aside>
+
+  <!-- Apariencia -->
+  <div id="aa" class="pop hidden">
+    <div class="row themes">
+      <button data-t="day" class="sw day">Día</button>
+      <button data-t="sepia" class="sw sepia">Sepia</button>
+      <button data-t="gray" class="sw gray">Gris</button>
+      <button data-t="night" class="sw night">Noche</button>
+    </div>
+    <div class="row pdf-only"><span>Zoom</span>
+      <button class="btn" data-z="-">−</button><span id="zoomVal">100%</span><button class="btn" data-z="+">＋</button>
+      <button class="btn" data-z="fit">Ajustar</button>
+    </div>
+    <div class="row pdf-only"><span>Modo</span>
+      <button class="btn" data-m="scroll">Continuo</button><button class="btn" data-m="page">Página</button>
+    </div>
+    <div class="row pdf-only"><label><input type="checkbox" id="invert"> Invertir colores del PDF en modo noche</label></div>
+    <div class="row docx-only"><span>Letra</span>
+      <button class="btn" data-f="-">A−</button><span id="fsVal">19</span><button class="btn" data-f="+">A＋</button>
+    </div>
+    <div class="row docx-only"><span>Fuente</span>
+      <select id="font">
+        <option value="Georgia, 'Times New Roman', serif">Georgia</option>
+        <option value="'Literata','Iowan Old Style',Palatino,serif">Literata</option>
+        <option value="system-ui, -apple-system, Segoe UI, sans-serif">Sans</option>
+        <option value="'Atkinson Hyperlegible', Verdana, sans-serif">Legible</option>
+        <option value="ui-monospace, Consolas, monospace">Mono</option>
+      </select>
+    </div>
+    <div class="row docx-only"><span>Interlineado</span><input type="range" id="lh" min="1.2" max="2.2" step="0.1" value="1.6"></div>
+    <div class="row docx-only"><span>Márgenes</span><input type="range" id="mw" min="480" max="1100" step="20" value="720"></div>
+    <div class="row"><span>Brillo</span><input type="range" id="bright" min="0.4" max="1" step="0.05" value="1"></div>
+    <div class="row"><label><input type="checkbox" id="keepAwake"> Mantener pantalla encendida</label></div>
+  </div>
+
+  <div id="dim" class="dim"></div>
+</section>
+
+<!-- Modal -->
+<div id="modal" class="modal hidden"><div class="modal-card">
+  <h3 id="mTitle"></h3>
+  <div id="mBody"></div>
+  <div class="modal-actions"><button class="btn" id="mCancel">Cancelar</button><button class="btn primary" id="mOk">Guardar</button></div>
+</div></div>
+
+<div id="toast" class="toast"></div>
+
+<script src="app.js"></script>
+</body>
+</html>
