@@ -4,6 +4,6 @@ services:
     runtime: static
     staticPublishPath: .
     headers:
-      - path: /sw.js
+      - path: /*
         name: Cache-Control
         value: no-cache
