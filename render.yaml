@@ -12,6 +12,9 @@ services:
     runtime: node
     plan: free
     rootDir: server
+    buildFilter:
+      paths:
+        - server/**
     buildCommand: echo sin dependencias
     startCommand: node server.js
     healthCheckPath: /health

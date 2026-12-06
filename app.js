@@ -857,6 +857,9 @@ async function receiveShared() {
 /* ---------- Envíos PC → celular (servidor Folia Envíos) ---------- */
 const API = /^(localhost|127\.0\.0\.1)$/.test(location.hostname) ? 'http://localhost:8787' : 'https://folia-envios.onrender.com';
 S.targets ||= []; // dispositivos a los que este equipo envía: [{ name, ch }]
+const stored = () => { try { return JSON.parse(localStorage.getItem('folia.settings') || '{}'); } catch { return {}; } };
+const myInbox = () => S.inbox || (S.inbox = stored().inbox);
+addEventListener('storage', e => { if (e.key !== 'folia.settings') return; const n = stored(); S.inbox = n.inbox; S.targets = n.targets || []; pollInbox(); });
 async function api(path, opts = {}, slowMsg = true) {
   const slow = slowMsg && setTimeout(() => toast('Despertando el servidor… (puede tardar ~30 s)'), 2500);
   try {
@@ -882,7 +885,8 @@ async function showReceive() {
     <div id="pairCode" style="font:700 40px/1.2 ui-monospace,monospace;letter-spacing:8px;text-align:center;margin:14px 0">······</div>
     <p class="muted" id="pairInfo" style="text-align:center">Generando código…</p>
     <p class="muted" style="font-size:13px">Después de vincular, todo lo que mandes desde el PC llegará solo a tu biblioteca cada vez que abras Folia.</p>
-    ${S.inbox ? '<button class="btn" id="unpair" style="margin-top:6px">Desvincular este celular</button>' : ''}`);
+    ${myInbox() ? '<p style="margin-top:10px">✅ Este celular ya está vinculado. <button class="btn primary" id="checkNow">Buscar envíos ahora</button></p><p class="muted" id="checkMsg"></p><button class="btn" id="unpair" style="margin-top:6px">Desvincular este celular</button>' : ''}`);
+  $('#checkNow')?.addEventListener('click', async () => { $('#checkMsg').textContent = 'Buscando…'; $('#checkMsg').textContent = await pollInbox(true); });
   $('#unpair')?.addEventListener('click', () => { delete S.inbox; saveS(); toast('Celular desvinculado'); $('#mOk').click(); });
   try {
     const r = await api('/pair/start', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ch: S.inbox, name: deviceName() }) });
@@ -893,21 +897,26 @@ async function showReceive() {
   } catch (e) { $('#pairInfo').textContent = 'No se pudo conectar: ' + e.message; }
 }
 let polling = false;
-async function pollInbox() {
-  if (!S.inbox || polling || document.hidden || !navigator.onLine) return;
-  polling = true;
+async function pollInbox(manual) {
+  const ch = myInbox();
+  if (!ch || polling || (!manual && document.hidden)) return manual ? 'Este dispositivo no está vinculado' : '';
+  polling = true; let got = 0, msg = '';
   try {
-    const list = await api(`/c/${S.inbox}/files`, {}, false);
+    const list = await api(`/c/${ch}/files`, {}, !!manual);
     for (const f of list) {
       toast(`Recibiendo del PC: ${f.name}`);
-      const r = await fetch(`${API}/c/${S.inbox}/files/${f.id}`); if (!r.ok) continue;
+      const r = await fetch(`${API}/c/${ch}/files/${f.id}`); if (!r.ok) continue;
       const blob = await r.blob();
       let name = f.name; if (!/\.(pdf|docx)$/i.test(name)) name += blob.type.includes('pdf') ? '.pdf' : '.docx';
       const ids = await addFiles([new File([blob], name, { type: blob.type })]);
-      await fetch(`${API}/c/${S.inbox}/files/${f.id}`, { method: 'DELETE' });
-      if (ids.length) toast(`📥 Llegó del PC: ${f.name}`);
+      if (!ids.length) { msg = `No se pudo abrir ${f.name}`; continue; } // se deja en el servidor para reintentar
+      await fetch(`${API}/c/${ch}/files/${f.id}`, { method: 'DELETE' });
+      got++; toast(`📥 Llegó del PC: ${f.name}`);
+      if (ids.length === 1 && list.length === 1 && !cur) openDoc(ids[0]);
     }
-  } catch { } finally { polling = false; }
+    msg ||= got ? `Recibidos ${got} documento(s)` : 'No hay envíos pendientes';
+  } catch (e) { msg = 'Sin conexión con el servidor: ' + e.message; } finally { polling = false; }
+  return msg;
 }
 setInterval(pollInbox, 20000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) pollInbox(); });
@@ -952,10 +961,14 @@ function sendFile(target, blob, name) {
   x.onload = () => {
     if (x.status !== 201) { o.state = '❌ ' + (JSON.parse(x.responseText || '{}').error || 'Error ' + x.status); renderOutbox(); return toast(o.state); }
     const { id } = JSON.parse(x.responseText);
-    o.state = `En camino a ${target.name}: ábrelo en el celular`; renderOutbox(); toast('Enviado: ' + name);
+    o.state = `En camino a ${target.name}: abre Folia en el celular (deja esta ventana abierta)`; renderOutbox(); toast('Enviado: ' + name);
     // Mientras espera, mantiene despierto el servidor y avisa cuando el celular lo recibe
     const iv = setInterval(async () => {
-      try { const l = await api(`/c/${target.ch}/files`, {}, false); if (!l.some(f => f.id === id)) { clearInterval(iv); o.state = '✓ Entregado'; renderOutbox(); toast(`✓ ${name} llegó a ${target.name}`); } } catch { }
+      try {
+        const { state } = await api(`/c/${target.ch}/files/${id}/status`, {}, false);
+        if (state === 'delivered') { clearInterval(iv); o.state = '✓ Entregado'; renderOutbox(); toast(`✓ ${name} llegó a ${target.name}`); }
+        if (state === 'unknown') { clearInterval(iv); o.state = '❌ Se perdió (el servidor se reinició). Vuelve a enviarlo'; renderOutbox(); toast(o.state); }
+      } catch { }
     }, 15000);
   };
   x.onerror = () => { o.state = '❌ Sin conexión con el servidor'; renderOutbox(); };

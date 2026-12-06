@@ -12,6 +12,7 @@ fs.mkdirSync(DIR, { recursive: true });
 const codes = new Map();     // código de 6 dígitos -> { ch, exp }
 const files = new Map();     // canal -> [{ id, name, size, type, at }]
 const tries = new Map();     // ip -> { n, t }
+const delivered = new Map(); // id -> hora de entrega (para avisar al PC)
 const isCh = c => /^[a-f0-9]{32}$/.test(c);
 
 function send(res, code, body, headers = {}) {
@@ -37,6 +38,7 @@ function removeFile(ch, id) {
 setInterval(() => {
   const now = Date.now();
   for (const [c, v] of codes) if (v.exp < now) codes.delete(c);
+  for (const [id, t] of delivered) if (now - t > TTL) delivered.delete(id);
   for (const [ch, l] of files) for (const f of l) if (now - f.at > TTL) removeFile(ch, f.id);
 }, 60e3).unref();
 
@@ -48,6 +50,7 @@ const server = http.createServer(async (req, res) => {
   if (req.method === 'OPTIONS') return send(res, 204, '');
   const ip = (req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
   const url = new URL(req.url, 'http://x'), p = url.pathname.split('/').filter(Boolean);
+  if (p[0] !== 'health') console.log(new Date().toISOString(), req.method, url.pathname.replace(/[a-f0-9]{32}/, ch => ch.slice(0, 6) + '…'));
 
   try {
     if (!p.length || p[0] === 'health') return send(res, 200, { ok: true });
@@ -91,13 +94,14 @@ const server = http.createServer(async (req, res) => {
         out.on('error', () => send(res, 500, { error: 'No se pudo guardar' }));
         return;
       }
+      if (req.method === 'GET' && p[4] === 'status') return send(res, 200, { state: list.some(x => x.id === p[3]) ? 'pending' : delivered.has(p[3]) ? 'delivered' : 'unknown' });
       const f = list.find(x => x.id === p[3]);
       if (!f) return send(res, 404, { error: 'No existe' });
       if (req.method === 'GET') {
         res.writeHead(200, { 'Content-Type': f.type, 'Content-Length': f.size, 'X-Name': encodeURIComponent(f.name), 'Access-Control-Expose-Headers': 'X-Name' });
         return fs.createReadStream(path.join(DIR, ch + '-' + f.id)).pipe(res);
       }
-      if (req.method === 'DELETE') { removeFile(ch, f.id); return send(res, 200, { ok: true }); }
+      if (req.method === 'DELETE') { removeFile(ch, f.id); delivered.set(f.id, Date.now()); return send(res, 200, { ok: true }); }
     }
     send(res, 404, { error: 'No encontrado' });
   } catch (e) { console.error(e); send(res, 500, { error: 'Error del servidor' }); }
