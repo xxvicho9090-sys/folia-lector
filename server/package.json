@@ -1,0 +1,9 @@
+{
+  "name": "folia-envios",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Relevo temporal para enviar documentos del PC al celular con Folia",
+  "main": "server.js",
+  "scripts": { "start": "node server.js" },
+  "engines": { "node": ">=18" }
+}

@@ -7,3 +7,11 @@ services:
       - path: /*
         name: Cache-Control
         value: no-cache
+  - type: web
+    name: folia-envios
+    runtime: node
+    plan: free
+    rootDir: server
+    buildCommand: echo sin dependencias
+    startCommand: node server.js
+    healthCheckPath: /health

@@ -48,7 +48,7 @@ function modal(title, html, okText = 'Guardar') {
   return new Promise(res => {
     $('#mTitle').textContent = title; $('#mBody').innerHTML = html; $('#mOk').textContent = okText;
     $('#modal').classList.remove('hidden');
-    const f = $('#mBody').querySelector('textarea,input'); if (f) setTimeout(() => f.focus(), 30);
+    const f = $('#mBody').querySelector('textarea,input,select'); if (f) setTimeout(() => f.focus(), 30);
     const done = v => { $('#modal').classList.add('hidden'); $('#mOk').onclick = $('#mCancel').onclick = null; res(v); };
     $('#mOk').onclick = () => done(f ? f.value : true);
     $('#mCancel').onclick = () => done(null);
@@ -149,7 +149,7 @@ function bookMenu(id, x, y) {
   const d = docs.find(d => d.id === id);
   const m = document.createElement('div'); m.className = 'ctx';
   m.innerHTML = `<button data-a="open">Abrir</button><button data-a="fav">${d.fav ? 'Quitar de favoritos' : '★ Añadir a favoritos'}</button>
-    <button data-a="rename">Renombrar</button><button data-a="col">Mover a colección…</button><button data-a="reset">Marcar como no leído</button><button data-a="done">Marcar como terminado</button>
+    <button data-a="rename">Renombrar</button><button data-a="col">Mover a colección…</button><button data-a="phone">📲 Enviar al celular</button><button data-a="reset">Marcar como no leído</button><button data-a="done">Marcar como terminado</button>
     <button data-a="notes">Exportar subrayados</button><button data-a="dl">Descargar original</button><button data-a="del" class="danger">Eliminar</button>`;
   document.body.append(m);
   m.style.left = Math.min(x, innerWidth - 200) + 'px'; m.style.top = Math.min(y, innerHeight - m.offsetHeight - 10) + 'px';
@@ -158,6 +158,7 @@ function bookMenu(id, x, y) {
     if (a === 'open') return openDoc(id);
     if (a === 'fav') d.fav = !d.fav;
     if (a === 'rename') { const n = await modal('Renombrar', `<input value="${esc(d.name)}">`); if (!n) return; d.name = n.trim(); }
+    if (a === 'phone') return sendDocToPhone(id);
     if (a === 'col') { const cols = [...new Set(docs.map(x => x.col).filter(Boolean))]; const n = await modal('Colección', `<input list="colList" value="${esc(d.col || '')}" placeholder="Ej: Universidad, Novelas… (vacío = ninguna)"><datalist id="colList">${cols.map(c => `<option value="${esc(c)}">`).join('')}</datalist>`); if (n === null) return; d.col = n.trim(); }
     if (a === 'reset') { d.progress = 0; d.pos = null; }
     if (a === 'done') d.progress = 1;
@@ -748,13 +749,15 @@ async function importBackup(file) {
 $('#libMore').onclick = e => {
   $('.ctx')?.remove();
   const m = document.createElement('div'); m.className = 'ctx'; const r = e.currentTarget.getBoundingClientRect();
-  m.innerHTML = `<button data-a="exp">⬇ Exportar copia de seguridad</button><button data-a="imp">⬆ Restaurar copia</button><hr>
+  m.innerHTML = `<button data-a="send">📲 Enviar al celular</button><button data-a="recv">📥 Recibir del PC</button><hr><button data-a="exp">⬇ Exportar copia de seguridad</button><button data-a="imp">⬆ Restaurar copia</button><hr>
     <button data-a="goal">🎯 Meta diaria (${S.goal} min)</button><button data-a="notes">📝 Exportar todas las notas</button><hr>
     <button data-a="help">⌨ Atajos de teclado</button>`;
   document.body.append(m); m.style.left = Math.max(8, r.right - 260) + 'px'; m.style.top = r.bottom + 6 + 'px';
   m.onclick = async ev => {
     const a = ev.target.dataset.a; if (!a) return; m.remove();
     if (a === 'exp') exportBackup();
+    if (a === 'send') showSend();
+    if (a === 'recv') showReceive();
     if (a === 'imp') { const i = document.createElement('input'); i.type = 'file'; i.accept = '.json,application/json'; i.onchange = () => i.files[0] && importBackup(i.files[0]); i.click(); }
     if (a === 'goal') $('#stats').onclick({ target: { closest: () => true } });
     if (a === 'notes') download(`folia-notas-${today()}.md`, (await DB.all()).filter(d => d.highlights.length || d.bookmarks.length).map(notesMd).join('\n---\n\n') || 'Sin notas todavía.');
@@ -851,6 +854,121 @@ async function receiveShared() {
   if (ids.length) openDoc(ids[0]);
 }
 
+/* ---------- Envíos PC → celular (servidor Folia Envíos) ---------- */
+const API = /^(localhost|127\.0\.0\.1)$/.test(location.hostname) ? 'http://localhost:8787' : 'https://folia-envios.onrender.com';
+S.targets ||= []; // dispositivos a los que este equipo envía: [{ name, ch }]
+async function api(path, opts = {}, slowMsg = true) {
+  const slow = slowMsg && setTimeout(() => toast('Despertando el servidor… (puede tardar ~30 s)'), 2500);
+  try {
+    const r = await fetch(API + path, opts);
+    const j = r.headers.get('content-type')?.includes('json') ? await r.json() : null;
+    if (!r.ok) throw new Error(j?.error || 'Error ' + r.status);
+    return j;
+  } finally { clearTimeout(slow); }
+}
+const fmtSize = b => b > 1048576 ? (b / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(b / 1024)) + ' KB';
+const deviceName = () => /Android/i.test(navigator.userAgent) ? (navigator.userAgent.match(/;\s*([^;)]+)\s+Build/)?.[1] || 'Celular Android') : /iPhone|iPad/.test(navigator.userAgent) ? 'iPhone/iPad' : 'Computador';
+
+function envioModal(html) {
+  $('#mTitle').textContent = 'Enviar y recibir documentos'; $('#mBody').innerHTML = html;
+  $('#mOk').textContent = 'Cerrar'; $('#mCancel').classList.add('hidden'); $('#modal').classList.remove('hidden');
+  const close = () => { $('#modal').classList.add('hidden'); $('#mCancel').classList.remove('hidden'); clearInterval(envioModal.t); $('#mOk').onclick = null; };
+  $('#mOk').onclick = close; return close;
+}
+
+// ----- Celular: recibir -----
+async function showReceive() {
+  envioModal(`<p>En el <b>PC</b> abre <b>folia-lector.onrender.com</b> → menú ⋯ → <b>Enviar al celular</b> y escribe este código:</p>
+    <div id="pairCode" style="font:700 40px/1.2 ui-monospace,monospace;letter-spacing:8px;text-align:center;margin:14px 0">······</div>
+    <p class="muted" id="pairInfo" style="text-align:center">Generando código…</p>
+    <p class="muted" style="font-size:13px">Después de vincular, todo lo que mandes desde el PC llegará solo a tu biblioteca cada vez que abras Folia.</p>
+    ${S.inbox ? '<button class="btn" id="unpair" style="margin-top:6px">Desvincular este celular</button>' : ''}`);
+  $('#unpair')?.addEventListener('click', () => { delete S.inbox; saveS(); toast('Celular desvinculado'); $('#mOk').click(); });
+  try {
+    const r = await api('/pair/start', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ch: S.inbox, name: deviceName() }) });
+    S.inbox = r.ch; saveS();
+    $('#pairCode').textContent = r.code;
+    let left = r.exp; const tick = () => { $('#pairInfo').textContent = left > 0 ? `Válido por ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}` : 'Código vencido: vuelve a abrir esta ventana'; left--; };
+    tick(); envioModal.t = setInterval(() => { tick(); }, 1000);
+  } catch (e) { $('#pairInfo').textContent = 'No se pudo conectar: ' + e.message; }
+}
+let polling = false;
+async function pollInbox() {
+  if (!S.inbox || polling || document.hidden || !navigator.onLine) return;
+  polling = true;
+  try {
+    const list = await api(`/c/${S.inbox}/files`, {}, false);
+    for (const f of list) {
+      toast(`Recibiendo del PC: ${f.name}`);
+      const r = await fetch(`${API}/c/${S.inbox}/files/${f.id}`); if (!r.ok) continue;
+      const blob = await r.blob();
+      let name = f.name; if (!/\.(pdf|docx)$/i.test(name)) name += blob.type.includes('pdf') ? '.pdf' : '.docx';
+      const ids = await addFiles([new File([blob], name, { type: blob.type })]);
+      await fetch(`${API}/c/${S.inbox}/files/${f.id}`, { method: 'DELETE' });
+      if (ids.length) toast(`📥 Llegó del PC: ${f.name}`);
+    }
+  } catch { } finally { polling = false; }
+}
+setInterval(pollInbox, 20000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) pollInbox(); });
+
+// ----- PC: enviar -----
+function showSend() {
+  const rows = S.targets.map((t, i) => `<div class="item"><span>📱</span><div class="grow"><b>${esc(t.name)}</b></div>
+    <button class="btn primary" data-send="${i}">Enviar archivos</button><button class="x" data-forget="${i}" title="Olvidar">✕</button></div>`).join('');
+  envioModal(`${rows || '<p class="muted">Aún no hay celulares vinculados.</p>'}
+    <h4 style="margin:16px 0 6px">Vincular un celular</h4>
+    <p class="muted" style="font-size:13px">En el celular abre Folia → menú ⋯ → <b>Recibir del PC</b> y escribe aquí el código que aparece.</p>
+    <div style="display:flex;gap:8px"><input id="claimCode" inputmode="numeric" maxlength="6" placeholder="000000" style="font:600 20px ui-monospace,monospace;letter-spacing:4px"><button class="btn primary" id="claimBtn">Vincular</button></div>
+    <div id="sendList" style="margin-top:12px"></div>`);
+  $('#claimBtn').onclick = async () => {
+    try {
+      const r = await api('/pair/claim', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: $('#claimCode').value }) });
+      if (!S.targets.some(t => t.ch === r.ch)) S.targets.push({ name: r.name, ch: r.ch }); saveS();
+      toast('Vinculado con ' + r.name); showSend();
+    } catch (e) { toast(e.message); }
+  };
+  $('#mBody').onclick = e => {
+    const s = e.target.dataset.send, f = e.target.dataset.forget;
+    if (f != null) { S.targets.splice(+f, 1); saveS(); return showSend(); }
+    if (s != null) {
+      const i = document.createElement('input'); i.type = 'file'; i.multiple = true; i.accept = '.pdf,.docx';
+      i.onchange = () => [...i.files].forEach(file => sendFile(S.targets[+s], file, file.name)); i.click();
+    }
+  };
+}
+const outbox = [];
+function renderOutbox() {
+  const el = $('#sendList'); if (!el) return;
+  el.innerHTML = outbox.map(o => `<div class="item"><div class="grow">${esc(o.name)}<small>${o.state}</small></div></div>`).join('');
+}
+function sendFile(target, blob, name) {
+  const o = { name, state: 'Enviando… 0%' }; outbox.unshift(o); renderOutbox();
+  const x = new XMLHttpRequest();
+  x.open('PUT', `${API}/c/${target.ch}/files`);
+  x.setRequestHeader('X-Name', encodeURIComponent(name));
+  x.setRequestHeader('Content-Type', blob.type || 'application/octet-stream');
+  x.upload.onprogress = e => { if (e.lengthComputable) { o.state = `Enviando… ${Math.round(e.loaded / e.total * 100)}% de ${fmtSize(e.total)}`; renderOutbox(); } };
+  x.onload = () => {
+    if (x.status !== 201) { o.state = '❌ ' + (JSON.parse(x.responseText || '{}').error || 'Error ' + x.status); renderOutbox(); return toast(o.state); }
+    const { id } = JSON.parse(x.responseText);
+    o.state = `En camino a ${target.name}: ábrelo en el celular`; renderOutbox(); toast('Enviado: ' + name);
+    // Mientras espera, mantiene despierto el servidor y avisa cuando el celular lo recibe
+    const iv = setInterval(async () => {
+      try { const l = await api(`/c/${target.ch}/files`, {}, false); if (!l.some(f => f.id === id)) { clearInterval(iv); o.state = '✓ Entregado'; renderOutbox(); toast(`✓ ${name} llegó a ${target.name}`); } } catch { }
+    }, 15000);
+  };
+  x.onerror = () => { o.state = '❌ Sin conexión con el servidor'; renderOutbox(); };
+  x.send(blob);
+}
+async function sendDocToPhone(id) {
+  if (!S.targets.length) return showSend();
+  const d = docs.find(x => x.id === id), blob = await DB.file(id);
+  let t = S.targets[0];
+  if (S.targets.length > 1) { const v = await modal('¿A qué celular?', `<select style="width:100%">${S.targets.map((t, i) => `<option value="${i}">${esc(t.name)}</option>`).join('')}</select>`, 'Enviar'); if (v === null) return; t = S.targets[+v]; }
+  showSend(); sendFile(t, blob, d.name + '.' + d.type);
+}
+
 /* ---------- Instalar ---------- */
 let installEvt = null;
 const isStandalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone;
@@ -881,4 +999,5 @@ $('#installBtn').onclick = async () => {
   if (isStandalone()) $('#installBtn').classList.add('hidden');
   history.replaceState({}, '', location.pathname);
   await receiveShared();
+  pollInbox();
 })();
