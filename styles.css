@@ -188,3 +188,5 @@ body.selecting .book.picked::after{content:'✓';background:var(--accent);border
 body.selecting .book.picked .cover{outline:3px solid var(--accent);outline-offset:2px}
 body.selecting #library{padding-bottom:90px}
 .book{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.stage{touch-action:pan-x pan-y}
+.pdf-pages{align-items:safe center;min-width:100%;width:max-content;padding:0 12px;will-change:transform}

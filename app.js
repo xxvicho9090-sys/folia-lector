@@ -1,6 +1,6 @@
 /* Folia — lector PDF/Word PWA. Todo local (IndexedDB). */
 'use strict';
-const VERSION = '1.8.0';
+const VERSION = '1.9.0';
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 if (window.pdfjsLib) pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
@@ -676,6 +676,55 @@ stage.addEventListener('touchend', e => {
 // Zoom con Ctrl+rueda
 stage.addEventListener('wheel', e => { if (!e.ctrlKey || cur?.type !== 'pdf') return; e.preventDefault(); zoom(e.deltaY < 0 ? 1.1 : 1 / 1.1); }, { passive: false });
 function zoom(f) { S.zoom = f === 'fit' ? 1 : Math.max(.4, Math.min(4, S.zoom * f)); saveS(); const p = curPage; layoutPdf(p); }
+
+/* ---------- Zoom con los dedos (celular y tablet) ---------- */
+// PDF: se agranda en vivo con transform y al soltar se vuelve a dibujar nítido, manteniendo el punto bajo los dedos.
+// Word: cambia el tamaño de letra.
+const pinch = { on: false };
+const tDist = t => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+stage.addEventListener('touchstart', e => {
+  if (e.touches.length !== 2 || !cur) return;
+  const r = stage.getBoundingClientRect(), wrap = $('#pdfPages');
+  const fx = (e.touches[0].clientX + e.touches[1].clientX) / 2 - r.left, fy = (e.touches[0].clientY + e.touches[1].clientY) / 2 - r.top;
+  Object.assign(pinch, { on: true, d0: tDist(e.touches), ratio: 1, fx, fy, fs0: S.fs, frac: docFrac(),
+    ox: stage.scrollLeft + fx - wrap.offsetLeft, oy: stage.scrollTop + fy - wrap.offsetTop });
+  getSelection().removeAllRanges(); $('#selMenu').classList.add('hidden');
+}, { passive: true });
+stage.addEventListener('touchmove', e => {
+  if (!pinch.on || e.touches.length !== 2) return;
+  e.preventDefault();
+  if (cur.type === 'pdf') {
+    pinch.ratio = Math.max(.4 / S.zoom, Math.min(4 / S.zoom, tDist(e.touches) / pinch.d0));
+    const w = $('#pdfPages'); w.style.transformOrigin = `${pinch.ox}px ${pinch.oy}px`; w.style.transform = `scale(${pinch.ratio})`;
+  } else {
+    const fs = Math.round(Math.max(12, Math.min(40, pinch.fs0 * tDist(e.touches) / pinch.d0)));
+    if (fs !== S.fs) { S.fs = fs; applyDocxStyle(); stage.scrollTop = pinch.frac * (stage.scrollHeight - stage.clientHeight); }
+  }
+}, { passive: false });
+stage.addEventListener('touchend', e => {
+  if (!pinch.on || e.touches.length > 1) return;
+  pinch.on = false; saveS();
+  if (cur.type !== 'pdf') return toast(`Letra ${S.fs}`);
+  const w = $('#pdfPages'); w.style.transform = ''; w.style.transformOrigin = '';
+  if (Math.abs(pinch.ratio - 1) < .03) return;
+  const old = S.zoom; S.zoom = Math.max(.4, Math.min(4, old * pinch.ratio)); saveS();
+  const k = S.zoom / old;
+  layoutPdf(curPage);
+  // mantener bajo los dedos el mismo punto del documento
+  stage.scrollLeft = pinch.ox * k + w.offsetLeft - pinch.fx;
+  stage.scrollTop = pinch.oy * k + w.offsetTop - pinch.fy;
+  trackPdf(); $('#zoomVal').textContent = Math.round(S.zoom * 100) + '%';
+  toast(Math.round(S.zoom * 100) + '%');
+});
+// Doble toque en PDF: acercar al 200 % en ese punto / volver a ajustar
+stage.addEventListener('dblclick', e => {
+  if (cur?.type !== 'pdf' || e.target.closest('[data-h]')) return;
+  const r = stage.getBoundingClientRect(), w = $('#pdfPages');
+  const fx = e.clientX - r.left, fy = e.clientY - r.top, ox = stage.scrollLeft + fx - w.offsetLeft, oy = stage.scrollTop + fy - w.offsetTop;
+  const old = S.zoom; S.zoom = old > 1.2 ? 1 : 2; saveS(); const k = S.zoom / old;
+  layoutPdf(curPage); stage.scrollLeft = ox * k + w.offsetLeft - fx; stage.scrollTop = oy * k + w.offsetTop - fy; trackPdf();
+  $('#reader').classList.remove('immersive'); getSelection().removeAllRanges();
+});
 
 $('#selMenu').addEventListener('pointerdown', e => e.preventDefault());
 $('#selMenu').onclick = e => {
