@@ -689,6 +689,23 @@ async function setupUpdates() {
   }
 }
 
+/* ---------- Instalar ---------- */
+let installEvt = null;
+const isStandalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; });
+addEventListener('appinstalled', () => { $('#installBtn').classList.add('hidden'); toast('Folia instalada'); });
+$('#installBtn').onclick = async () => {
+  if (installEvt) { installEvt.prompt(); const r = await installEvt.userChoice; installEvt = null; if (r.outcome === 'accepted') $('#installBtn').classList.add('hidden'); return; }
+  const ua = navigator.userAgent;
+  let pasos;
+  if (/SamsungBrowser/i.test(ua)) pasos = 'Toca el menú <b>☰</b> (abajo a la derecha) → <b>Añadir página a</b> → <b>Pantalla de inicio</b>.';
+  else if (/iPhone|iPad/i.test(ua)) pasos = 'Toca <b>Compartir</b> (cuadro con flecha) → <b>Agregar a inicio</b>. Debe ser en Safari.';
+  else if (/Android/i.test(ua)) pasos = 'En Chrome toca el menú <b>⋮</b> (arriba a la derecha) → <b>Instalar app</b> o <b>Agregar a la pantalla principal</b> → <b>Instalar</b>.<br><br>Si no aparece, recarga la página una vez y vuelve a intentarlo. Dentro de apps como WhatsApp o Instagram no se puede: abre el enlace en Chrome.';
+  else if (/Firefox/i.test(ua)) pasos = 'Firefox de computador no instala apps web. Abre <b>folia-lector.onrender.com</b> en Chrome o Edge.';
+  else pasos = 'En Chrome o Edge, pulsa el ícono <b>⊕ Instalar</b> al final de la barra de direcciones, o menú <b>⋮</b> → <b>Transmitir, guardar y compartir</b> → <b>Instalar página como app</b> (en Edge: <b>Aplicaciones → Instalar este sitio</b>).';
+  await modal('Instalar Folia', `<p>${pasos}</p>`, 'Entendido');
+};
+
 /* ---------- Inicio ---------- */
 (async () => {
   $('#invert').checked = S.invert; $('#keepAwake').checked = S.awake; $('#bright').value = S.bright; $('#dim').style.opacity = 1 - S.bright;
@@ -699,5 +716,6 @@ async function setupUpdates() {
   // Compartir/abrir archivos desde el sistema (PWA instalada)
   if ('launchQueue' in window) launchQueue.setConsumer(async p => { if (p.files?.length) addFiles(await Promise.all(p.files.map(f => f.getFile()))); });
   setupUpdates();
+  if (isStandalone()) $('#installBtn').classList.add('hidden');
   history.replaceState({}, '', location.pathname);
 })();
