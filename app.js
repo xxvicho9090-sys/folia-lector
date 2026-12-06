@@ -1,5 +1,6 @@
 /* Folia — lector PDF/Word PWA. Todo local (IndexedDB). */
 'use strict';
+const VERSION = '1.7.0';
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 if (window.pdfjsLib) pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
@@ -135,13 +136,14 @@ async function renderLibrary() {
   // Estadísticas
   const total = docs.reduce((a, d) => a + (d.readMs || 0), 0);
   let streak = 0; for (let i = 0; ; i++) { const k = new Date(Date.now() - i * 864e5).toISOString().slice(0, 10); if (daily[k] > 60000) streak++; else if (i > 0) break; if (i > 999) break; }
-  $('#stats').innerHTML = docs.length ? `
+  const inboxChip = myInbox() ? `<div class="stat" id="inboxStat" style="cursor:pointer"><b>📥 Vinculado</b><span>toca para buscar envíos del PC</span></div>` : '';
+  $('#stats').innerHTML = (docs.length || inboxChip) ? inboxChip + `
     <div class="stat"><b>${docs.length}</b><span>documentos</span></div>
     <div class="stat goal" id="goalStat" title="Cambiar meta diaria"><b>${Math.round((daily[today()] || 0) / 60000)} / ${S.goal} min</b><span>meta de hoy ${(daily[today()] || 0) >= S.goal * 60000 ? '✓' : ''}</span><div class="ring"><i style="width:${Math.min(100, (daily[today()] || 0) / (S.goal * 600))}%"></i></div></div>
     <div class="stat"><b>${fmtTime(total)}</b><span>tiempo total</span></div>
     <div class="stat"><b>${streak} 🔥</b><span>días seguidos</span></div>
     <div class="stat"><b>${docs.filter(d => d.progress >= .98).length}</b><span>terminados</span></div>
-    <div class="stat"><b>${docs.reduce((a, d) => a + d.highlights.length, 0)}</b><span>subrayados</span></div>` : '';
+    <div class="stat"><b>${docs.reduce((a, d) => a + d.highlights.length, 0)}</b><span>subrayados</span></div>`.repeat(docs.length ? 1 : 0) : '';
 }
 
 function bookMenu(id, x, y) {
@@ -678,6 +680,7 @@ async function setupUpdates() {
   let reloading = false;
   navigator.serviceWorker.addEventListener('controllerchange', () => {
     if (!hadController || reloading) return;
+    if (typeof outbox !== 'undefined' && outbox.some(o => /Enviando|En camino/.test(o.state))) return checkVersion(false); // no cortar envíos: solo avisar
     reloading = true; saveNow();
     localStorage.setItem('folia.updated', '1');
     if (cur) localStorage.setItem('folia.reopen', cur.id);
@@ -685,7 +688,8 @@ async function setupUpdates() {
   });
   try {
     const reg = await navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' });
-    const check = () => reg.update().catch(() => { });
+    const check = () => { reg.update().catch(() => { }); checkVersion(false); };
+    check();
     setInterval(check, 30 * 60000);
     document.addEventListener('visibilitychange', () => { if (!document.hidden) check(); });
     addEventListener('online', check);
@@ -706,6 +710,7 @@ function renderCols() {
   $('#colTabs').innerHTML = cols.length ? `<button data-c="" class="${colF ? '' : 'on'}">Todas las colecciones</button>` + cols.map(c => `<button data-c="${esc(c)}" class="${c === colF ? 'on' : ''}">📁 ${esc(c)} <small>${docs.filter(d => d.col === c).length}</small></button>`).join('') : '';
 }
 $('#colTabs').onclick = e => { const b = e.target.closest('[data-c]'); if (!b) return; colF = b.dataset.c; renderLibrary(); };
+$('#stats').addEventListener('click', async e => { if (e.target.closest('#inboxStat')) toast(await pollInbox(true)); });
 $('#stats').onclick = async e => {
   if (!e.target.closest('#goalStat')) return;
   const n = await modal('Meta diaria de lectura', `<input type="number" min="5" max="300" step="5" value="${S.goal}"> <p class="muted">Minutos al día. Cuenta para tu racha 🔥.</p>`);
@@ -751,12 +756,13 @@ $('#libMore').onclick = e => {
   const m = document.createElement('div'); m.className = 'ctx'; const r = e.currentTarget.getBoundingClientRect();
   m.innerHTML = `<button data-a="send">📲 Enviar al celular</button><button data-a="recv">📥 Recibir del PC</button><hr><button data-a="exp">⬇ Exportar copia de seguridad</button><button data-a="imp">⬆ Restaurar copia</button><hr>
     <button data-a="goal">🎯 Meta diaria (${S.goal} min)</button><button data-a="notes">📝 Exportar todas las notas</button><hr>
-    <button data-a="help">⌨ Atajos de teclado</button>`;
+    <button data-a="help">⌨ Atajos de teclado</button><hr><button data-a="upd">🔄 Buscar actualizaciones</button><div class="muted" style="padding:4px 12px;font-size:12px">Folia versión ${VERSION}</div>`;
   document.body.append(m); m.style.left = Math.max(8, r.right - 260) + 'px'; m.style.top = r.bottom + 6 + 'px';
   m.onclick = async ev => {
     const a = ev.target.dataset.a; if (!a) return; m.remove();
     if (a === 'exp') exportBackup();
     if (a === 'send') showSend();
+    if (a === 'upd') { if (await checkVersion(true)) applyUpdate(); }
     if (a === 'recv') showReceive();
     if (a === 'imp') { const i = document.createElement('input'); i.type = 'file'; i.accept = '.json,application/json'; i.onchange = () => i.files[0] && importBackup(i.files[0]); i.click(); }
     if (a === 'goal') $('#stats').onclick({ target: { closest: () => true } });
@@ -881,6 +887,7 @@ function envioModal(html) {
 
 // ----- Celular: recibir -----
 async function showReceive() {
+  if (!/Android|iPhone|iPad/i.test(navigator.userAgent) && !myInbox() && !confirm('Esta opción se usa en el CELULAR que va a recibir. Estás en un computador: ¿seguro que quieres que ESTE equipo reciba?')) return;
   envioModal(`<p>En el <b>PC</b> abre <b>folia-lector.onrender.com</b> → menú ⋯ → <b>Enviar al celular</b> y escribe este código:</p>
     <div id="pairCode" style="font:700 40px/1.2 ui-monospace,monospace;letter-spacing:8px;text-align:center;margin:14px 0">······</div>
     <p class="muted" id="pairInfo" style="text-align:center">Generando código…</p>
@@ -933,6 +940,8 @@ function showSend() {
   $('#claimBtn').onclick = async () => {
     try {
       const r = await api('/pair/claim', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: $('#claimCode').value }) });
+      if (r.ch === myInbox()) return toast('Ese código lo generaste en ESTE mismo equipo. Genera el código en el celular.');
+      if (r.name === 'Computador' && !confirm('Ese código viene de un computador, no de un celular. ¿Vincular igual?')) return;
       if (!S.targets.some(t => t.ch === r.ch)) S.targets.push({ name: r.name, ch: r.ch }); saveS();
       toast('Vinculado con ' + r.name); showSend();
     } catch (e) { toast(e.message); }
@@ -998,6 +1007,32 @@ $('#installBtn').onclick = async () => {
   else pasos = 'En Chrome o Edge, pulsa el ícono <b>⊕ Instalar</b> al final de la barra de direcciones, o menú <b>⋮</b> → <b>Transmitir, guardar y compartir</b> → <b>Instalar página como app</b> (en Edge: <b>Aplicaciones → Instalar este sitio</b>).';
   await modal('Instalar Folia', `<p>${pasos}</p>`, 'Entendido');
 };
+
+/* ---------- Buscar actualizaciones (manual + aviso) ---------- */
+async function checkVersion(manual) {
+  let v = null;
+  try { v = (await (await fetch('version.json?t=' + Date.now(), { cache: 'no-store' })).json()).version; } catch { }
+  const newer = v && v.localeCompare(VERSION, undefined, { numeric: true }) > 0;
+  $('#updBar')?.remove();
+  if (newer) {
+    const b = document.createElement('div'); b.id = 'updBar'; b.className = 'upd-bar';
+    b.innerHTML = `<span>✨ Hay una versión nueva de Folia (${esc(v)})</span><button class="btn primary">Actualizar</button>`;
+    b.querySelector('button').onclick = applyUpdate; document.body.append(b);
+  } else if (manual) toast(v ? `Ya tienes la última versión (${VERSION})` : 'Sin conexión: no se pudo comprobar');
+  return newer;
+}
+async function applyUpdate() {
+  toast('Actualizando…'); saveNow();
+  if (cur) localStorage.setItem('folia.reopen', cur.id);
+  localStorage.setItem('folia.updated', '1');
+  try {
+    const reg = await navigator.serviceWorker?.getRegistration();
+    await reg?.update(); reg?.waiting?.postMessage('skip');
+    // Borra la copia guardada de la app (no tus documentos) para traer todo nuevo
+    for (const k of await caches.keys()) if (k !== 'folia-shared') await caches.delete(k);
+  } catch { }
+  setTimeout(() => location.reload(), 600);
+}
 
 /* ---------- Inicio ---------- */
 (async () => {

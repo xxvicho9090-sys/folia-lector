@@ -1,4 +1,4 @@
-﻿const V = 'folia-1.6.0';
+﻿const V = 'folia-1.7.0';
 const CORE = ['./', 'index.html', 'styles.css', 'app.js', 'manifest.json', 'icon.svg', 'icon-192.png', 'icon-512.png', 'icon-maskable.png',
   'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js',
   'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js',
@@ -17,6 +17,8 @@ async function receiveShare(req) {
   return Response.redirect('./?shared=' + files.length, 303);
 }
 
+self.addEventListener('message', e => { if (e.data === 'skip') self.skipWaiting(); });
+
 self.addEventListener('fetch', e => {
   const url = new URL(e.request.url);
   if (e.request.method === 'POST' && url.pathname.endsWith('/share-target')) return e.respondWith(receiveShare(e.request));
@@ -24,6 +26,6 @@ self.addEventListener('fetch', e => {
   const local = url.origin === location.origin;
   // Archivos propios: red primero (para actualizar), caché si no hay conexión. CDN: caché primero.
   e.respondWith(local
-    ? fetch(e.request, { cache: 'no-cache' }).then(r => { const c = r.clone(); caches.open(V).then(x => x.put(e.request, c)); return r; }).catch(() => caches.match(e.request, { ignoreSearch: true }).then(r => r || caches.match('index.html')))
+    ? fetch(new Request(url.href, { cache: 'no-cache', credentials: 'same-origin' })).then(r => { const c = r.clone(); caches.open(V).then(x => x.put(e.request, c)); return r; }).catch(() => caches.match(e.request, { ignoreSearch: true }).then(r => r || caches.match('index.html')))
     : caches.match(e.request).then(r => r || fetch(e.request).then(n => { const c = n.clone(); caches.open(V).then(x => x.put(e.request, c)); return n; })));
 });

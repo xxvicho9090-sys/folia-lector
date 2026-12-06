@@ -175,3 +175,4 @@ body[data-theme=night] .page,body[data-theme=gray] .page{background:#ddd}
 .goal .ring i{display:block;height:100%;background:var(--accent)}
 #pos{cursor:pointer}
 .ctx hr{border:0;border-top:1px solid var(--line);margin:4px 0}
+.upd-bar{position:fixed;left:50%;transform:translateX(-50%);bottom:max(18px,env(safe-area-inset-bottom));z-index:95;display:flex;gap:12px;align-items:center;background:#222;color:#fff;padding:8px 8px 8px 16px;border-radius:14px;box-shadow:0 8px 24px rgba(0,0,0,.35);max-width:94vw;font-size:14px}

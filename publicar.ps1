@@ -1,5 +1,8 @@
 # Publica una versión nueva de Folia: .\publicar.ps1 1.2.0 "qué cambió"
 param([Parameter(Mandatory)][string]$Version, [string]$Mensaje = "Versión $Version")
+$app = Get-Content app.js -Raw -Encoding UTF8
+$app = $app -replace "const VERSION = '[^']*';", "const VERSION = '$Version';"
+[IO.File]::WriteAllText((Join-Path $PWD "app.js"), $app)
 $sw = Get-Content sw.js -Raw -Encoding UTF8
 $sw = $sw -replace "const V = 'folia-[^']*';", "const V = 'folia-$Version';"
 Set-Content sw.js $sw -NoNewline -Encoding utf8
