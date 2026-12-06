@@ -20,6 +20,7 @@
     <div class="brand"><img src="icon.svg" alt=""><span>Folia</span></div>
     <div class="lib-actions">
       <input id="libSearch" type="search" placeholder="Buscar en biblioteca…">
+      <button class="btn" id="selectBtn" title="Seleccionar varios">☑ Seleccionar</button>
       <select id="libSort">
         <option value="recent">Recientes</option>
         <option value="title">Título</option>
@@ -50,6 +51,15 @@
     <div class="empty-art">📖</div>
     <h2>Tu biblioteca está vacía</h2>
     <p>Arrastra aquí un PDF o un Word (.docx), o pulsa <b>＋ Añadir</b>.<br>Todo se guarda en tu dispositivo y funciona sin internet.</p>
+  </div>
+  <div id="selBar" class="sel-bar hidden">
+    <button class="icon-btn" data-s="close" title="Cancelar">✕</button>
+    <span id="selCount" class="grow"></span>
+    <button class="btn" data-s="all">Todos</button>
+    <button class="btn" data-s="fav" data-need>★</button>
+    <button class="btn" data-s="col" data-need>📁</button>
+    <button class="btn" data-s="done" data-need title="Marcar terminados">✓</button>
+    <button class="btn danger" data-s="del" data-need>🗑 Eliminar</button>
   </div>
   <div id="drop" class="drop hidden">Suelta para añadir a tu biblioteca</div>
 </section>

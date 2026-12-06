@@ -1,6 +1,6 @@
 /* Folia — lector PDF/Word PWA. Todo local (IndexedDB). */
 'use strict';
-const VERSION = '1.7.0';
+const VERSION = '1.8.0';
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 if (window.pdfjsLib) pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
@@ -75,8 +75,11 @@ async function addFiles(files) {
     const isPdf = /pdf$/i.test(f.type) || /\.pdf$/i.test(f.name);
     const isDocx = /\.docx$/i.test(f.name);
     if (!isPdf && !isDocx) { toast('Formato no soportado: ' + f.name); continue; }
+    const base = f.name.replace(/\.(pdf|docx)$/i, '');
+    const dup = (await DB.all()).find(x => x.size === f.size && x.type === (isPdf ? 'pdf' : 'docx') && (x.file === f.name || x.name === base));
+    if (dup) { toast('Ya está en tu biblioteca: ' + dup.name); added.push(dup.id); continue; }
     const id = uid();
-    const d = { id, name: f.name.replace(/\.(pdf|docx)$/i, ''), type: isPdf ? 'pdf' : 'docx', size: f.size, added: Date.now(), lastOpened: 0,
+    const d = { id, name: f.name.replace(/\.(pdf|docx)$/i, ''), type: isPdf ? 'pdf' : 'docx', file: f.name, size: f.size, added: Date.now(), lastOpened: 0,
       pos: null, pages: 0, progress: 0, fav: false, readMs: 0, bookmarks: [], highlights: [], cover: null };
     try {
       const buf = await f.arrayBuffer();
@@ -123,6 +126,7 @@ async function renderLibrary() {
       <div class="meta"><span>${d.progress >= .98 ? 'Terminado' : d.progress ? Math.round(d.progress * 100) + '%' : 'Nuevo'}</span><span>${d.lastOpened ? ago(d.lastOpened) : ''}</span></div>
       <div class="prog"><i style="width:${Math.round(d.progress * 100)}%"></i></div>
     </div>`).join('');
+  if (selMode) paintSel();
   // Continuar leyendo
   const last = docs.filter(d => d.lastOpened && d.progress < .98).sort((a, b) => b.lastOpened - a.lastOpened)[0];
   const cont = $('#continue');
@@ -569,8 +573,57 @@ $('#libSearch').oninput = renderLibrary;
 $('#libSort').value = S.sort; $('#libSort').onchange = e => { S.sort = e.target.value; saveS(); renderLibrary(); };
 $('#libTabs').onclick = e => { if (!e.target.dataset.f) return; filter = e.target.dataset.f; $$('#libTabs button').forEach(b => b.classList.toggle('on', b === e.target)); renderLibrary(); };
 $('#themeLib').onclick = () => { const t = ['day', 'sepia', 'gray', 'night', 'auto']; S.theme = t[(t.indexOf(S.theme) + 1) % 5]; toast('Tema: ' + { day: 'Día', sepia: 'Sepia', gray: 'Gris', night: 'Noche', auto: 'Automático' }[S.theme]); saveS(); applyTheme(); };
-$('#grid').onclick = e => { const m = e.target.closest('[data-more]'); if (m) { const r = m.getBoundingClientRect(); return bookMenu(m.dataset.more, r.left, r.bottom + 4); } const b = e.target.closest('.book'); if (b) openDoc(b.dataset.id); };
-$('#grid').oncontextmenu = e => { const b = e.target.closest('.book'); if (b) { e.preventDefault(); bookMenu(b.dataset.id, e.clientX, e.clientY); } };
+$('#grid').onclick = e => { if (selMode) { const b = e.target.closest('.book'); if (b) toggleSel(b.dataset.id); return; } const m = e.target.closest('[data-more]'); if (m) { const r = m.getBoundingClientRect(); return bookMenu(m.dataset.more, r.left, r.bottom + 4); } const b = e.target.closest('.book'); if (b) openDoc(b.dataset.id); };
+$('#grid').oncontextmenu = e => { const b = e.target.closest('.book'); if (b) { e.preventDefault(); if ('ontouchstart' in window) return; if (selMode) toggleSel(b.dataset.id); else bookMenu(b.dataset.id, e.clientX, e.clientY); } };
+// Mantener presionado (celular) = empezar a seleccionar
+let lpT = null;
+$('#grid').addEventListener('touchstart', e => { const b = e.target.closest('.book'); if (!b || e.target.closest('.more')) return; lpT = setTimeout(() => { lpT = 'done'; if (!selMode) startSel(); toggleSel(b.dataset.id); navigator.vibrate?.(30); }, 500); }, { passive: true });
+['touchend', 'touchmove', 'touchcancel'].forEach(ev => $('#grid').addEventListener(ev, e => { if (lpT === 'done' && ev === 'touchend') e.preventDefault(); clearTimeout(lpT); lpT = null; }));
+
+/* ---------- Selección múltiple ---------- */
+let selMode = false; const selected = new Set();
+function startSel() { selMode = true; selected.clear(); document.body.classList.add('selecting'); $('#selBar').classList.remove('hidden'); paintSel(); }
+function endSel() { selMode = false; selected.clear(); document.body.classList.remove('selecting'); $('#selBar').classList.add('hidden'); paintSel(); }
+function toggleSel(id) { selected.has(id) ? selected.delete(id) : selected.add(id); paintSel(); }
+function paintSel() {
+  $$('#grid .book').forEach(b => b.classList.toggle('picked', selected.has(b.dataset.id)));
+  $('#selCount').textContent = selected.size ? `${selected.size} seleccionado${selected.size > 1 ? 's' : ''}` : 'Toca para seleccionar';
+  $$('#selBar [data-need]').forEach(b => b.disabled = !selected.size);
+}
+$('#selectBtn').onclick = () => selMode ? endSel() : startSel();
+$('#selBar').onclick = async e => {
+  const a = e.target.closest('button')?.dataset.s; if (!a) return;
+  if (a === 'close') return endSel();
+  if (a === 'all') { const ids = $$('#grid .book').map(b => b.dataset.id); const allOn = ids.every(i => selected.has(i)); ids.forEach(i => allOn ? selected.delete(i) : selected.add(i)); return paintSel(); }
+  const list = docs.filter(d => selected.has(d.id)); if (!list.length) return;
+  if (a === 'del') {
+    if (!await modal(`¿Eliminar ${list.length} documento${list.length > 1 ? 's' : ''}?`, `<p>Se borrarán con sus marcadores y subrayados:</p><ul>${list.slice(0, 8).map(d => `<li>${esc(d.name)}</li>`).join('')}${list.length > 8 ? `<li>…y ${list.length - 8} más</li>` : ''}</ul>`, 'Eliminar')) return;
+    for (const d of list) await DB.del(d.id);
+    toast(`Eliminados ${list.length}`); endSel(); return renderLibrary();
+  }
+  if (a === 'fav') { const on = !list.every(d => d.fav); for (const d of list) { d.fav = on; await DB.put(d); } toast(on ? 'Añadidos a favoritos' : 'Quitados de favoritos'); }
+  if (a === 'col') {
+    const cols = [...new Set(docs.map(x => x.col).filter(Boolean))];
+    const n = await modal('Mover a colección', `<input list="colList2" placeholder="Nombre (vacío = ninguna)"><datalist id="colList2">${cols.map(c => `<option value="${esc(c)}">`).join('')}</datalist>`, 'Mover');
+    if (n === null) return; for (const d of list) { d.col = n.trim(); await DB.put(d); } toast('Movidos');
+  }
+  if (a === 'done') { for (const d of list) { d.progress = 1; await DB.put(d); } toast('Marcados como terminados'); }
+  endSel(); renderLibrary();
+};
+async function removeDuplicates() {
+  const all = await DB.all(), groups = {};
+  all.forEach(d => (groups[d.type + '|' + d.size + '|' + (d.file || d.name).replace(/\.(pdf|docx)$/i, '').toLowerCase()] ||= []).push(d));
+  const extra = [];
+  for (const g of Object.values(groups)) if (g.length > 1) {
+    // se queda la copia con más avance (subrayados, marcadores, progreso)
+    g.sort((a, b) => (b.highlights.length + b.bookmarks.length) - (a.highlights.length + a.bookmarks.length) || b.progress - a.progress || (b.lastOpened || 0) - (a.lastOpened || 0));
+    extra.push(...g.slice(1));
+  }
+  if (!extra.length) return toast('No hay documentos duplicados');
+  if (!await modal('Quitar duplicados', `<p>Encontré <b>${extra.length}</b> copia${extra.length > 1 ? 's' : ''} repetida${extra.length > 1 ? 's' : ''}. Se conserva la que tiene más avance y notas:</p><ul>${extra.slice(0, 10).map(d => `<li>${esc(d.name)}</li>`).join('')}</ul>`, 'Quitar')) return;
+  for (const d of extra) await DB.del(d.id);
+  toast(`Quitados ${extra.length} duplicados`); renderLibrary();
+}
 $('#grid').onkeydown = e => { if (e.key === 'Enter' && e.target.dataset.id) openDoc(e.target.dataset.id); };
 $('#continue').onclick = () => openDoc($('#continue').dataset.id);
 // Arrastrar y soltar
@@ -755,13 +808,15 @@ $('#libMore').onclick = e => {
   $('.ctx')?.remove();
   const m = document.createElement('div'); m.className = 'ctx'; const r = e.currentTarget.getBoundingClientRect();
   m.innerHTML = `<button data-a="send">📲 Enviar al celular</button><button data-a="recv">📥 Recibir del PC</button><hr><button data-a="exp">⬇ Exportar copia de seguridad</button><button data-a="imp">⬆ Restaurar copia</button><hr>
-    <button data-a="goal">🎯 Meta diaria (${S.goal} min)</button><button data-a="notes">📝 Exportar todas las notas</button><hr>
+    <button data-a="sel">☑ Seleccionar varios</button><button data-a="dups">🧹 Quitar duplicados</button><hr><button data-a="goal">🎯 Meta diaria (${S.goal} min)</button><button data-a="notes">📝 Exportar todas las notas</button><hr>
     <button data-a="help">⌨ Atajos de teclado</button><hr><button data-a="upd">🔄 Buscar actualizaciones</button><div class="muted" style="padding:4px 12px;font-size:12px">Folia versión ${VERSION}</div>`;
   document.body.append(m); m.style.left = Math.max(8, r.right - 260) + 'px'; m.style.top = r.bottom + 6 + 'px';
   m.onclick = async ev => {
     const a = ev.target.dataset.a; if (!a) return; m.remove();
     if (a === 'exp') exportBackup();
     if (a === 'send') showSend();
+    if (a === 'sel') startSel();
+    if (a === 'dups') removeDuplicates();
     if (a === 'upd') { if (await checkVersion(true)) applyUpdate(); }
     if (a === 'recv') showReceive();
     if (a === 'imp') { const i = document.createElement('input'); i.type = 'file'; i.accept = '.json,application/json'; i.onchange = () => i.files[0] && importBackup(i.files[0]); i.click(); }
