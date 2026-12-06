@@ -69,6 +69,7 @@ function applyTheme() {
 /* ---------- Biblioteca ---------- */
 let docs = [], filter = 'all', colF = '';
 async function addFiles(files) {
+  const added = [];
   for (const f of files) {
     const isPdf = /pdf$/i.test(f.type) || /\.pdf$/i.test(f.name);
     const isDocx = /\.docx$/i.test(f.name);
@@ -94,11 +95,12 @@ async function addFiles(files) {
         d.words = (r.value.replace(/<[^>]+>/g, ' ').match(/\S+/g) || []).length;
       }
       await DB.putFile(id, new Blob([buf], { type: f.type }));
-      await DB.put(d);
+      await DB.put(d); added.push(id);
       toast('Añadido: ' + d.name);
     } catch (e) { console.error(e); toast('No se pudo abrir ' + f.name); }
   }
-  renderLibrary();
+  await renderLibrary();
+  return added;
 }
 
 async function renderLibrary() {
@@ -830,6 +832,25 @@ $('#ttsBar').addEventListener('click', e => e.stopPropagation());
 // En Chrome la voz se corta si la frase dura >15 s; reanudar periódicamente lo evita
 setInterval(() => { if (tts.on && !tts.paused && synth.speaking) { synth.pause(); synth.resume(); } }, 10000);
 
+/* ---------- Abrir lo compartido desde WhatsApp u otras apps ---------- */
+async function receiveShared() {
+  if (!('caches' in window)) return;
+  const cache = await caches.open('folia-shared'), keys = await cache.keys();
+  if (!keys.length) return;
+  const files = [];
+  for (const k of keys) {
+    const r = await cache.match(k), blob = await r.blob();
+    let name = decodeURIComponent(r.headers.get('X-Name') || 'documento');
+    const head = new Uint8Array(await blob.slice(0, 4).arrayBuffer());
+    // WhatsApp a veces manda el archivo sin extensión: se detecta por su firma
+    if (!/\.(pdf|docx)$/i.test(name)) name += head[0] === 0x25 && head[1] === 0x50 ? '.pdf' : head[0] === 0x50 && head[1] === 0x4b ? '.docx' : '';
+    files.push(new File([blob], name, { type: blob.type }));
+    await cache.delete(k);
+  }
+  const ids = await addFiles(files);
+  if (ids.length) openDoc(ids[0]);
+}
+
 /* ---------- Instalar ---------- */
 let installEvt = null;
 const isStandalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone;
@@ -859,4 +880,5 @@ $('#installBtn').onclick = async () => {
   setupUpdates();
   if (isStandalone()) $('#installBtn').classList.add('hidden');
   history.replaceState({}, '', location.pathname);
+  await receiveShared();
 })();
