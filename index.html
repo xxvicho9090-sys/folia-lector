@@ -27,6 +27,7 @@
       </select>
       <button class="btn" id="installBtn" title="Instalar Folia como app">⤓ Instalar app</button>
       <button class="icon-btn" id="themeLib" title="Tema">◐</button>
+      <button class="icon-btn" id="libMore" title="Más opciones">⋯</button>
       <label class="btn primary">＋ Añadir<input id="fileInput" type="file" accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document" multiple hidden></label>
     </div>
   </header>
@@ -43,6 +44,7 @@
     <button data-f="fav">★ Favoritos</button>
   </nav>
 
+  <nav class="tabs cols" id="colTabs"></nav>
   <div id="grid" class="grid"></div>
   <div id="empty" class="empty hidden">
     <div class="empty-art">📖</div>
@@ -61,6 +63,7 @@
     <button class="icon-btn" id="btnToc" title="Índice, marcadores y notas">☰</button>
     <button class="icon-btn" id="btnBookmark" title="Marcar página (B)">🔖</button>
     <button class="icon-btn" id="btnAa" title="Apariencia">Aa</button>
+    <button class="icon-btn" id="btnTts" title="Leer en voz alta (L)">🔊</button>
     <button class="icon-btn" id="btnFull" title="Pantalla completa (F)">⛶</button>
   </header>
 
@@ -83,7 +86,9 @@
     <button data-c="b" style="--c:#6ec3ff"></button>
     <button data-c="p" style="--c:#ff8fc8"></button>
     <button data-act="note">✎ Nota</button>
-    <button data-act="copy">⧉</button>
+    <button data-act="define" title="Definir (RAE)">Definir</button>
+    <button data-act="translate" title="Traducir">Traducir</button>
+    <button data-act="copy" title="Copiar">⧉</button>
   </div>
 
   <!-- Panel lateral -->
@@ -114,6 +119,7 @@
       <button data-t="sepia" class="sw sepia">Sepia</button>
       <button data-t="gray" class="sw gray">Gris</button>
       <button data-t="night" class="sw night">Noche</button>
+      <button data-t="auto" class="sw auto">Auto</button>
     </div>
     <div class="row pdf-only"><span>Zoom</span>
       <button class="btn" data-z="-">−</button><span id="zoomVal">100%</span><button class="btn" data-z="+">＋</button>
@@ -141,6 +147,15 @@
     <div class="row"><label><input type="checkbox" id="keepAwake"> Mantener pantalla encendida</label></div>
   </div>
 
+  <div id="ttsBar" class="tts hidden">
+    <button class="icon-btn" id="ttsPrev" title="Frase anterior">⏮</button>
+    <button class="icon-btn" id="ttsPlay" title="Pausa/Reanudar">⏸</button>
+    <button class="icon-btn" id="ttsNext" title="Frase siguiente">⏭</button>
+    <select id="ttsRate" title="Velocidad"><option>0.75</option><option>0.9</option><option selected>1</option><option>1.15</option><option>1.3</option><option>1.5</option><option>1.75</option><option>2</option></select>
+    <select id="ttsVoice" title="Voz"></select>
+    <select id="ttsSleep" title="Apagar en"><option value="0">⏾ —</option><option value="10">10 min</option><option value="20">20 min</option><option value="30">30 min</option><option value="60">60 min</option></select>
+    <button class="icon-btn" id="ttsStop" title="Detener">✕</button>
+  </div>
   <div id="dim" class="dim"></div>
 </section>
 

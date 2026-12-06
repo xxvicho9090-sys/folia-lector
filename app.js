@@ -31,7 +31,7 @@ const DB = {
 };
 
 /* ---------- Ajustes ---------- */
-const S = Object.assign({ theme: 'day', zoom: 1, mode: 'scroll', invert: true, fs: 19, ff: "Georgia, 'Times New Roman', serif", lh: 1.6, mw: 720, bright: 1, awake: false, sort: 'recent' },
+const S = Object.assign({ theme: 'day', zoom: 1, mode: 'scroll', invert: true, fs: 19, ff: "Georgia, 'Times New Roman', serif", lh: 1.6, mw: 720, bright: 1, awake: false, sort: 'recent', goal: 20, rate: 1, voice: '' },
   JSON.parse(localStorage.getItem('folia.settings') || '{}'));
 const saveS = () => localStorage.setItem('folia.settings', JSON.stringify(S));
 const daily = JSON.parse(localStorage.getItem('folia.daily') || '{}');
@@ -59,14 +59,15 @@ function download(name, text, type = 'text/markdown') {
   setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 }
 function applyTheme() {
-  document.body.dataset.theme = S.theme;
+  const eff = S.theme === 'auto' ? ((h => h >= 20 || h < 7)(new Date().getHours()) ? 'night' : 'day') : S.theme;
+  document.body.dataset.theme = eff;
   $('meta[name=theme-color]').content = getComputedStyle(document.body).getPropertyValue('--bg').trim() || '#fff';
   $$('.sw').forEach(b => b.classList.toggle('on', b.dataset.t === S.theme));
-  $('#reader').classList.toggle('invert', S.invert && (S.theme === 'night' || S.theme === 'gray'));
+  $('#reader').classList.toggle('invert', S.invert && (eff === 'night' || eff === 'gray'));
 }
 
 /* ---------- Biblioteca ---------- */
-let docs = [], filter = 'all';
+let docs = [], filter = 'all', colF = '';
 async function addFiles(files) {
   for (const f of files) {
     const isPdf = /pdf$/i.test(f.type) || /\.pdf$/i.test(f.name);
@@ -103,7 +104,8 @@ async function addFiles(files) {
 async function renderLibrary() {
   docs = await DB.all();
   const q = $('#libSearch').value.trim().toLowerCase();
-  let list = docs.filter(d => !q || d.name.toLowerCase().includes(q));
+  let list = docs.filter(d => (!q || d.name.toLowerCase().includes(q)) && (!colF || d.col === colF));
+  renderCols();
   list = list.filter(d => filter === 'all' || (filter === 'reading' && d.progress > 0 && d.progress < .98) ||
     (filter === 'unread' && !d.progress) || (filter === 'done' && d.progress >= .98) || (filter === 'fav' && d.fav));
   const sorters = { recent: (a, b) => (b.lastOpened || b.added) - (a.lastOpened || a.added), title: (a, b) => a.name.localeCompare(b.name), progress: (a, b) => b.progress - a.progress };
@@ -133,7 +135,7 @@ async function renderLibrary() {
   let streak = 0; for (let i = 0; ; i++) { const k = new Date(Date.now() - i * 864e5).toISOString().slice(0, 10); if (daily[k] > 60000) streak++; else if (i > 0) break; if (i > 999) break; }
   $('#stats').innerHTML = docs.length ? `
     <div class="stat"><b>${docs.length}</b><span>documentos</span></div>
-    <div class="stat"><b>${fmtTime(daily[today()] || 0)}</b><span>leído hoy</span></div>
+    <div class="stat goal" id="goalStat" title="Cambiar meta diaria"><b>${Math.round((daily[today()] || 0) / 60000)} / ${S.goal} min</b><span>meta de hoy ${(daily[today()] || 0) >= S.goal * 60000 ? '✓' : ''}</span><div class="ring"><i style="width:${Math.min(100, (daily[today()] || 0) / (S.goal * 600))}%"></i></div></div>
     <div class="stat"><b>${fmtTime(total)}</b><span>tiempo total</span></div>
     <div class="stat"><b>${streak} 🔥</b><span>días seguidos</span></div>
     <div class="stat"><b>${docs.filter(d => d.progress >= .98).length}</b><span>terminados</span></div>
@@ -145,7 +147,7 @@ function bookMenu(id, x, y) {
   const d = docs.find(d => d.id === id);
   const m = document.createElement('div'); m.className = 'ctx';
   m.innerHTML = `<button data-a="open">Abrir</button><button data-a="fav">${d.fav ? 'Quitar de favoritos' : '★ Añadir a favoritos'}</button>
-    <button data-a="rename">Renombrar</button><button data-a="reset">Marcar como no leído</button><button data-a="done">Marcar como terminado</button>
+    <button data-a="rename">Renombrar</button><button data-a="col">Mover a colección…</button><button data-a="reset">Marcar como no leído</button><button data-a="done">Marcar como terminado</button>
     <button data-a="notes">Exportar subrayados</button><button data-a="dl">Descargar original</button><button data-a="del" class="danger">Eliminar</button>`;
   document.body.append(m);
   m.style.left = Math.min(x, innerWidth - 200) + 'px'; m.style.top = Math.min(y, innerHeight - m.offsetHeight - 10) + 'px';
@@ -154,6 +156,7 @@ function bookMenu(id, x, y) {
     if (a === 'open') return openDoc(id);
     if (a === 'fav') d.fav = !d.fav;
     if (a === 'rename') { const n = await modal('Renombrar', `<input value="${esc(d.name)}">`); if (!n) return; d.name = n.trim(); }
+    if (a === 'col') { const cols = [...new Set(docs.map(x => x.col).filter(Boolean))]; const n = await modal('Colección', `<input list="colList" value="${esc(d.col || '')}" placeholder="Ej: Universidad, Novelas… (vacío = ninguna)"><datalist id="colList">${cols.map(c => `<option value="${esc(c)}">`).join('')}</datalist>`); if (n === null) return; d.col = n.trim(); }
     if (a === 'reset') { d.progress = 0; d.pos = null; }
     if (a === 'done') d.progress = 1;
     if (a === 'notes') return download(d.name + ' - notas.md', notesMd(d));
@@ -182,7 +185,7 @@ async function openDoc(id) {
 }
 
 function closeReader() {
-  saveNow(); stopTimer();
+  ttsStop(); saveNow(); stopTimer();
   if (pdf) { pdf.destroy(); pdf = null; }
   renderObs?.disconnect(); rendered.clear(); pageEls = []; pageTexts = [];
   $('#pdfPages').innerHTML = ''; $('#docx').innerHTML = '';
@@ -560,7 +563,7 @@ $('#fileInput').onchange = e => { addFiles([...e.target.files]); e.target.value 
 $('#libSearch').oninput = renderLibrary;
 $('#libSort').value = S.sort; $('#libSort').onchange = e => { S.sort = e.target.value; saveS(); renderLibrary(); };
 $('#libTabs').onclick = e => { if (!e.target.dataset.f) return; filter = e.target.dataset.f; $$('#libTabs button').forEach(b => b.classList.toggle('on', b === e.target)); renderLibrary(); };
-$('#themeLib').onclick = () => { const t = ['day', 'sepia', 'gray', 'night']; S.theme = t[(t.indexOf(S.theme) + 1) % 4]; saveS(); applyTheme(); };
+$('#themeLib').onclick = () => { const t = ['day', 'sepia', 'gray', 'night', 'auto']; S.theme = t[(t.indexOf(S.theme) + 1) % 5]; toast('Tema: ' + { day: 'Día', sepia: 'Sepia', gray: 'Gris', night: 'Noche', auto: 'Automático' }[S.theme]); saveS(); applyTheme(); };
 $('#grid').onclick = e => { const m = e.target.closest('[data-more]'); if (m) { const r = m.getBoundingClientRect(); return bookMenu(m.dataset.more, r.left, r.bottom + 4); } const b = e.target.closest('.book'); if (b) openDoc(b.dataset.id); };
 $('#grid').oncontextmenu = e => { const b = e.target.closest('.book'); if (b) { e.preventDefault(); bookMenu(b.dataset.id, e.clientX, e.clientY); } };
 $('#grid').onkeydown = e => { if (e.key === 'Enter' && e.target.dataset.id) openDoc(e.target.dataset.id); };
@@ -621,6 +624,8 @@ $('#selMenu').onclick = e => {
   const b = e.target.closest('button'); if (!b) return;
   if (b.dataset.c) addHighlight(b.dataset.c, false);
   if (b.dataset.act === 'note') addHighlight('y', true);
+  if (b.dataset.act === 'define') { const w = selRange.toString().trim().split(/\s+/).slice(0, 3).join(' '); open('https://dle.rae.es/' + encodeURIComponent(w), '_blank', 'noopener'); }
+  if (b.dataset.act === 'translate') open('https://translate.google.com/?sl=auto&tl=es&op=translate&text=' + encodeURIComponent(selRange.toString().trim().slice(0, 1500)), '_blank', 'noopener');
   if (b.dataset.act === 'copy') { navigator.clipboard.writeText(selRange.toString()); toast('Copiado'); }
 };
 
@@ -654,6 +659,8 @@ addEventListener('keydown', e => {
   else if (k === 'Home' && cur.type === 'pdf') goTo(1);
   else if (k === 'End' && cur.type === 'pdf') goTo(pdf.numPages);
   else if (k === 'b' || k === 'B') toggleBookmark();
+  else if (k === 'l' || k === 'L') $('#btnTts').click();
+  else if (k === 'g' || k === 'G') goToPrompt();
   else if (k === 'f' || k === 'F') $('#btnFull').click();
   else if (k === 't' || k === 'T') openSide('toc');
   else if (k === 'Escape') { closePanels(); $('#reader').classList.remove('immersive'); }
@@ -688,6 +695,140 @@ async function setupUpdates() {
     if (id) openDoc(id);
   }
 }
+
+/* ---------- Colecciones ---------- */
+function renderCols() {
+  const cols = [...new Set(docs.map(d => d.col).filter(Boolean))].sort();
+  if (colF && !cols.includes(colF)) colF = '';
+  $('#colTabs').innerHTML = cols.length ? `<button data-c="" class="${colF ? '' : 'on'}">Todas las colecciones</button>` + cols.map(c => `<button data-c="${esc(c)}" class="${c === colF ? 'on' : ''}">📁 ${esc(c)} <small>${docs.filter(d => d.col === c).length}</small></button>`).join('') : '';
+}
+$('#colTabs').onclick = e => { const b = e.target.closest('[data-c]'); if (!b) return; colF = b.dataset.c; renderLibrary(); };
+$('#stats').onclick = async e => {
+  if (!e.target.closest('#goalStat')) return;
+  const n = await modal('Meta diaria de lectura', `<input type="number" min="5" max="300" step="5" value="${S.goal}"> <p class="muted">Minutos al día. Cuenta para tu racha 🔥.</p>`);
+  if (n && +n > 0) { S.goal = +n; saveS(); renderLibrary(); }
+};
+
+/* ---------- Ir a página ---------- */
+async function goToPrompt() {
+  if (!cur) return;
+  const pdfMode = cur.type === 'pdf';
+  const v = await modal(pdfMode ? 'Ir a la página' : 'Ir a la posición', `<input type="number" min="1" max="${pdfMode ? pdf.numPages : 100}" placeholder="${pdfMode ? '1 – ' + pdf.numPages : '% (0 – 100)'}">`, 'Ir');
+  if (v === null || v === '') return;
+  if (pdfMode) goTo(+v); else stage.scrollTop = Math.min(100, Math.max(0, +v)) / 100 * (stage.scrollHeight - stage.clientHeight);
+}
+$('#pos').onclick = goToPrompt;
+
+/* ---------- Copia de seguridad ---------- */
+const b64 = blob => new Promise(r => { const f = new FileReader(); f.onload = () => r(f.result); f.readAsDataURL(blob); });
+async function exportBackup() {
+  toast('Preparando copia…');
+  const all = await DB.all(), out = { app: 'folia', v: 1, at: Date.now(), settings: S, daily, docs: [] };
+  for (const d of all) { const f = await DB.file(d.id); out.docs.push({ ...d, file: f ? await b64(f) : null }); }
+  download(`folia-copia-${today()}.json`, JSON.stringify(out), 'application/json');
+}
+async function importBackup(file) {
+  try {
+    const data = JSON.parse(await file.text()); if (data.app !== 'folia') throw 0;
+    const have = await DB.all(); let n = 0;
+    for (const d of data.docs) {
+      const { file: f, ...meta } = d;
+      const prev = have.find(h => h.id === d.id);
+      if (prev && (prev.lastOpened || 0) > (d.lastOpened || 0)) continue;
+      if (f) await DB.putFile(d.id, await (await fetch(f)).blob());
+      await DB.put(meta); n++;
+    }
+    for (const [k, v] of Object.entries(data.daily || {})) daily[k] = Math.max(daily[k] || 0, v);
+    localStorage.setItem('folia.daily', JSON.stringify(daily));
+    toast(`Restaurados ${n} documentos`); renderLibrary();
+  } catch { toast('Ese archivo no es una copia de Folia'); }
+}
+$('#libMore').onclick = e => {
+  $('.ctx')?.remove();
+  const m = document.createElement('div'); m.className = 'ctx'; const r = e.currentTarget.getBoundingClientRect();
+  m.innerHTML = `<button data-a="exp">⬇ Exportar copia de seguridad</button><button data-a="imp">⬆ Restaurar copia</button><hr>
+    <button data-a="goal">🎯 Meta diaria (${S.goal} min)</button><button data-a="notes">📝 Exportar todas las notas</button><hr>
+    <button data-a="help">⌨ Atajos de teclado</button>`;
+  document.body.append(m); m.style.left = Math.max(8, r.right - 260) + 'px'; m.style.top = r.bottom + 6 + 'px';
+  m.onclick = async ev => {
+    const a = ev.target.dataset.a; if (!a) return; m.remove();
+    if (a === 'exp') exportBackup();
+    if (a === 'imp') { const i = document.createElement('input'); i.type = 'file'; i.accept = '.json,application/json'; i.onchange = () => i.files[0] && importBackup(i.files[0]); i.click(); }
+    if (a === 'goal') $('#stats').onclick({ target: { closest: () => true } });
+    if (a === 'notes') download(`folia-notas-${today()}.md`, (await DB.all()).filter(d => d.highlights.length || d.bookmarks.length).map(notesMd).join('\n---\n\n') || 'Sin notas todavía.');
+    if (a === 'help') modal('Atajos de teclado', `<p>← → / RePág AvPág: pasar página<br>B: marcador · G: ir a página · L: leer en voz alta<br>T: índice · F: pantalla completa · Ctrl+F: buscar<br>Ctrl + / Ctrl −: zoom o tamaño de letra · Esc: cerrar paneles<br>Tocar el centro: modo inmersivo · Tocar los bordes: pasar página</p>`, 'Cerrar');
+  };
+  setTimeout(() => addEventListener('pointerdown', function h(ev) { if (!m.contains(ev.target)) { m.remove(); removeEventListener('pointerdown', h); } }), 0);
+};
+
+setInterval(() => S.theme === 'auto' && applyTheme(), 5 * 60000);
+
+/* ---------- Leer en voz alta ---------- */
+const tts = { on: false, paused: false, queue: [], i: 0, page: 0, sleepT: null, els: [] };
+const synth = window.speechSynthesis;
+function loadVoices() {
+  if (!synth) return;
+  const vs = synth.getVoices().filter(v => /^es/i.test(v.lang)).concat(synth.getVoices().filter(v => !/^es/i.test(v.lang)));
+  $('#ttsVoice').innerHTML = vs.map(v => `<option value="${esc(v.name)}">${esc(v.name.replace(/Microsoft |Google /, ''))} (${v.lang})</option>`).join('');
+  if (S.voice) $('#ttsVoice').value = S.voice;
+}
+if (synth) { loadVoices(); synth.onvoiceschanged = loadVoices; }
+const sentences = t => (t.replace(/\s+/g, ' ').match(/[^.!?;:]+[.!?;:]*\s*/g) || []).map(x => x.trim()).filter(x => x.length > 1)
+  .flatMap(x => { if (x.length <= 220) return [x]; const out = []; let c = ''; for (const w of x.split(' ')) { if ((c + ' ' + w).length > 200) { out.push(c); c = w; } else c = c ? c + ' ' + w : w; } if (c) out.push(c); return out; });
+
+async function ttsStart() {
+  if (!synth) return toast('Tu navegador no tiene voz');
+  tts.on = true; tts.paused = false; $('#ttsBar').classList.remove('hidden'); $('#btnTts').classList.add('on'); $('#ttsPlay').textContent = '⏸';
+  $('#ttsRate').value = String(S.rate);
+  await ttsLoad(); ttsSpeak();
+}
+async function ttsLoad() {
+  tts.queue = []; tts.i = 0; tts.els = [];
+  if (cur.type === 'pdf') {
+    tts.page = curPage;
+    if (pageTexts[curPage - 1] == null) { const tc = await (await pdf.getPage(curPage)).getTextContent(); pageTexts[curPage - 1] = tc.items.map(i => i.str).join(' '); }
+    tts.queue = sentences(pageTexts[curPage - 1] || '');
+  } else {
+    const top = stage.getBoundingClientRect().top + 60;
+    const blocks = $$('#docx p, #docx h1, #docx h2, #docx h3, #docx h4, #docx li').filter(e => e.textContent.trim());
+    const start = Math.max(0, blocks.findIndex(e => e.getBoundingClientRect().bottom > top));
+    blocks.slice(start).forEach(el => sentences(el.textContent).forEach(s => { tts.queue.push(s); tts.els.push(el); }));
+  }
+}
+function ttsSpeak() {
+  if (!tts.on) return;
+  synth.cancel();
+  if (tts.i >= tts.queue.length) {
+    if (cur.type === 'pdf' && tts.page < pdf.numPages) { goTo(tts.page + 1); return ttsLoad().then(ttsSpeak); }
+    toast('Fin de la lectura'); return ttsStop();
+  }
+  const u = new SpeechSynthesisUtterance(tts.queue[tts.i]);
+  const v = synth.getVoices().find(v => v.name === $('#ttsVoice').value); if (v) { u.voice = v; u.lang = v.lang; } else u.lang = 'es-ES';
+  u.rate = S.rate;
+  u.onend = () => { if (tts.on && !tts.paused) { tts.i++; ttsSpeak(); } };
+  u.onerror = e => { if (e.error !== 'interrupted' && e.error !== 'canceled') { tts.i++; ttsSpeak(); } };
+  $$('#docx .reading').forEach(e => e.classList.remove('reading'));
+  const el = tts.els[tts.i]; if (el) { el.classList.add('reading'); const r = el.getBoundingClientRect(); if (r.top < 70 || r.bottom > innerHeight - 90) el.scrollIntoView({ block: 'center', behavior: 'smooth' }); }
+  synth.speak(u);
+}
+function ttsStop() {
+  tts.on = false; synth?.cancel(); clearTimeout(tts.sleepT); $('#ttsSleep').value = '0';
+  $('#ttsBar').classList.add('hidden'); $('#btnTts').classList.remove('on'); $$('#docx .reading').forEach(e => e.classList.remove('reading'));
+}
+$('#btnTts').onclick = () => tts.on ? ttsStop() : ttsStart();
+$('#ttsStop').onclick = ttsStop;
+$('#ttsPlay').onclick = () => {
+  if (tts.paused) { tts.paused = false; $('#ttsPlay').textContent = '⏸'; ttsSpeak(); }
+  else { tts.paused = true; synth.cancel(); $('#ttsPlay').textContent = '▶'; }
+};
+$('#ttsNext').onclick = () => { tts.i = Math.min(tts.i + 1, tts.queue.length); tts.paused = false; ttsSpeak(); };
+$('#ttsPrev').onclick = () => { tts.i = Math.max(0, tts.i - 1); tts.paused = false; ttsSpeak(); };
+$('#ttsRate').onchange = e => { S.rate = +e.target.value; saveS(); if (!tts.paused) ttsSpeak(); };
+$('#ttsVoice').onchange = e => { S.voice = e.target.value; saveS(); if (!tts.paused) ttsSpeak(); };
+$('#ttsSleep').onchange = e => { clearTimeout(tts.sleepT); const m = +e.target.value; if (m) { tts.sleepT = setTimeout(() => { ttsStop(); toast('Temporizador: lectura detenida'); }, m * 60000); toast(`Se detendrá en ${m} min`); } };
+$('#ttsBar').addEventListener('click', e => e.stopPropagation());
+// En Chrome la voz se corta si la frase dura >15 s; reanudar periódicamente lo evita
+setInterval(() => { if (tts.on && !tts.paused && synth.speaking) { synth.pause(); synth.resume(); } }, 10000);
 
 /* ---------- Instalar ---------- */
 let installEvt = null;

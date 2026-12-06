@@ -159,3 +159,19 @@ body[data-theme=night] .page,body[data-theme=gray] .page{background:#ddd}
   .docx{padding:22px 18px 120px;box-shadow:none;border-radius:0}
   #btnFull{display:none}
 }
+
+/* v1.3 */
+.themes{grid-template-columns:repeat(5,1fr)!important}
+.sw.auto{background:linear-gradient(90deg,#fff 50%,#111 50%);color:#c2551f;font-weight:700}
+.cols:empty{display:none}
+.cols button{font-size:13px;padding:4px 12px}
+.tts{position:absolute;left:50%;transform:translateX(-50%);bottom:64px;z-index:22;display:flex;gap:2px;align-items:center;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:4px 8px;box-shadow:var(--shadow);max-width:96vw;overflow-x:auto}
+.tts select{border:1px solid var(--line);background:var(--bg);border-radius:8px;padding:4px;max-width:130px}
+#reader.immersive .tts{bottom:14px}
+.reading{background:color-mix(in srgb,var(--accent) 16%,transparent);border-radius:4px;transition:background .3s}
+.tts-hl{position:absolute;background:rgba(194,85,31,.22);border-radius:3px;pointer-events:none}
+.goal{position:relative;cursor:pointer}
+.goal .ring{height:4px;background:var(--line);border-radius:4px;margin-top:4px;overflow:hidden}
+.goal .ring i{display:block;height:100%;background:var(--accent)}
+#pos{cursor:pointer}
+.ctx hr{border:0;border-top:1px solid var(--line);margin:4px 0}
